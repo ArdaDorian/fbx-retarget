@@ -1,14 +1,14 @@
-# Tasarım
+# Design
 
-## Kapsam
-- **v0.1:** toplu Mixamo → UE5 ve UE4 çevirisi, root motion, Unreal'a ve Blender'a gönderme, sürükle-bırak pencere. AI yok.
-- **v0.2:** 3D önizleme (three.js), kemik yapısını tanıyan AI modeli, Mixamo dışındaki insansı rig'ler.
-- **v0.3:** MCP server (`rmcp`), komuta göre düzelten AI, ayak teması modeli.
-- **Sonra:** Unity, yaratık rig'leri.
-- **Kapsam dışı:** auto-rig, skin ağırlığı boyama, animasyon üretme.
+## Scope
+- **v0.1:** batch Mixamo → UE5 and UE4 conversion, root motion, sending to Unreal and Blender, a drag-and-drop window. No AI.
+- **v0.2:** 3D preview (three.js), an AI model that recognizes bone structure, humanoid rigs other than Mixamo.
+- **v0.3:** MCP server (`rmcp`), AI that fixes results on command, foot contact model.
+- **Later:** Unity, creature rigs.
+- **Out of scope:** auto-rigging, skin weight painting, animation generation.
 
-## Profil
-Kod hiçbir iskelete özel değildir. Her iskelet, kemik adlarını ortak rollere bağlayan bir JSON'dur. Çift başına harita yazılmaz: kaynak → rol → hedef.
+## Profile
+The code is not specific to any skeleton. Each skeleton is a JSON file that maps bone names to shared roles. No map is written per pair: source → role → target.
 
 ```json
 {
@@ -20,48 +20,48 @@ Kod hiçbir iskelete özel değildir. Her iskelet, kemik adlarını ortak roller
 }
 ```
 
-Hedef mankenin duruşu ve oranları profilde DEĞİLDİR. Kullanıcı `SKM_Manny` FBX'ini Unreal'dan bir kez verir, uygulama okuyup kullanıcının uygulama veri klasöründe saklar.
+The target mannequin's pose and proportions are NOT in the profile. The user provides the `SKM_Manny` FBX from Unreal once; the app reads it and stores it in the user's app data folder.
 
-## Ürün akışı
-1. Klasör ve hedef iskelet seçilir.
-2. Profil **her zaman** denetlenir: ön ek temizlenir; ad, hiyerarşi ve zorunlu kemikler karşılaştırılır.
-3. Uyuyorsa retarget.
-4. Uymuyorsa: v0.1'de anlaşılır hata ve eksik kemik listesi. v0.2'de kullanıcı izniyle AI, izin yoksa elle eşleştirme; kullanıcı onaylayınca yeni profil kaydedilir.
-5. Sonuç ölçülür: uzuv yönü hatası, ayak kayması, titreme, yere gömülme.
-6. Gönderilir veya çıktı klasöründe kalır.
+## Product flow
+1. The folder and target skeleton are selected.
+2. The profile is **always** checked: the prefix is stripped; names, hierarchy and required bones are compared.
+3. If it matches, retarget.
+4. If it does not: in v0.1, a clear error and a list of missing bones. In v0.2, AI with the user's permission, manual mapping without it; once the user approves, a new profile is saved.
+5. The result is measured: limb direction error, foot sliding, jitter, ground penetration.
+6. It is sent, or stays in the output folder.
 
-Toplu işte dosyalar iskelete göre gruplanır; soru dosya başına değil iskelet başına sorulur. Bozuk bir dosya diğerlerini durdurmaz, sonunda rapor çıkar.
+In a batch job, files are grouped by skeleton; questions are asked per skeleton, not per file. A broken file does not stop the others, and a report is produced at the end.
 
-## Yol haritası (v0.1)
-Sayılar başlangıç önerisidir, ilk ölçümlerden sonra kullanıcıyla güncellenir.
+## Roadmap (v0.1)
+The numbers are initial suggestions, to be updated with the user after the first measurements.
 
-### M0 · İskelet proje
-Cargo workspace, crate'ler, LICENSE (GPL-3.0), .gitignore. CI (Windows), repo GitHub'a çıkarken eklenir.
-**Bitti:** kontrol komutları temiz, pencere açılıyor.
+### M0 · Project skeleton
+Cargo workspace, crates, LICENSE (GPL-3.0), .gitignore. CI (Windows) is added when the repo goes to GitHub.
+**Done when:** the check commands are clean and the window opens.
 
-### M1 · FBX oku/yaz
-`fbx_spike` çekirdeğe modüllere ayrılarak taşınır. Kod içinde üretilen küçük iskeletle birim testleri yazılır (repoya FBX girmez).
-CLI: `retarget-cli roundtrip in.fbx out.fbx [--take "ad"] [--force]`, `retarget-cli inspect in.fbx`, `retarget-cli compare-rest a.fbx b.fbx`.
-**Bitti:** geri okumada konum farkı ≤ 0,01 birim, açı farkı ≤ 0,05°.
-**DUR:** kullanıcı çıktıyı Unreal'da orijinal Mixamo iskeletine alıp karşılaştırır. Unreal açmazsa önce bunu çöz.
+### M1 · FBX read/write
+`fbx_spike` is moved into the core, split into modules. Unit tests are written with a small skeleton generated in code (no FBX goes into the repo).
+CLI: `retarget-cli roundtrip in.fbx out.fbx [--take "name"] [--force]`, `retarget-cli inspect in.fbx`, `retarget-cli compare-rest a.fbx b.fbx`.
+**Done when:** on reading back, position difference ≤ 0.01 units, angle difference ≤ 0.05°.
+**STOP:** the user imports the output into Unreal onto the original Mixamo skeleton and compares. If Unreal cannot open it, solve that first.
 
-### M2 · Profiller
-Mixamo, UE5, UE4 profilleri; yükleme, denetim, otomatik tanıma.
-**Bitti:** `test-data` dosyalarında zorunlu kemiklerin tamamı eşleşir, eksik kemikte anlaşılır hata çıkar.
+### M2 · Profiles
+Mixamo, UE5, UE4 profiles; loading, validation, auto-detection.
+**Done when:** all required bones match on the `test-data` files, and a missing bone produces a clear error.
 
-### M3 · Tek dosya retarget
-Duruş düzeltme, rotasyon aktarma, root motion, IK kemikleri, ölçüm.
-**Bitti:** uzuv yönü hatası ortalama < 5°, root motion `root` kemiğinde.
-**DUR:** kullanıcı Unreal'da Manny üzerinde dener. Omuz, el ve ayaklara özellikle bakılır.
+### M3 · Single file retarget
+Pose correction, rotation transfer, root motion, IK bones, metrics.
+**Done when:** mean limb direction error < 5°, root motion is on the `root` bone.
+**STOP:** the user tries it on Manny in Unreal. Shoulders, hands and feet get particular attention.
 
-### M4 · Toplu çeviri ve arayüz
-Klasör veya dosya sürükle-bırak, paralel işleme, ilerleme, iptal, sonuç raporu.
-**Bitti:** 50 dosya tek işlemde; içindeki bozuk dosya diğerlerini durdurmaz, arayüz donmaz.
+### M4 · Batch conversion and UI
+Folder or file drag-and-drop, parallel processing, progress, cancel, result report.
+**Done when:** 50 files in one operation; a broken file among them does not stop the others, and the UI does not freeze.
 
-### M5 · Gönderme
-Unreal: Python Remote Execution protokolü Rust'tan konuşulur, FBX'ler seçilen Skeleton ile içe aktarılır. Blender: küçük eklenti (GPL). Bağlantı yoksa ne yapılacağı ekranda yazar.
-**DUR:** kullanıcı açık Unreal projesiyle dener.
+### M5 · Sending
+Unreal: the Python Remote Execution protocol is spoken from Rust, FBX files are imported with the chosen Skeleton. Blender: a small add-on (GPL). If there is no connection, the screen says what to do.
+**STOP:** the user tries it with an open Unreal project.
 
-### M6 · Yayın
-Windows kurulum dosyası, İngilizce README, demo videosu.
-**Bitti:** yeni kullanıcı kurulumdan ilk toplu çeviriye 5 dakikada ulaşır.
+### M6 · Release
+Windows installer, English README, demo video.
+**Done when:** a new user gets from installation to their first batch conversion in 5 minutes.

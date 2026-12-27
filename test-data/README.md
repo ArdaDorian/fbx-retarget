@@ -1,6 +1,6 @@
-Buraya kendi dosyalarını koy, git'e girmezler:
+Put your own files here; they are not committed to git:
 
-- `walk_skin.fbx`: Mixamo yürüyüş, FBX Binary, With Skin, 30 fps, In Place kapalı
-- `walk_noskin.fbx`: aynı yürüyüş, Without Skin
-- `SKM_Manny.fbx`: Unreal'dan export edilen UE5 mankeni
-- `SK_Mannequin.fbx`: UE4 mankeni (varsa)
+- `walk_skin.fbx`: Mixamo walk, FBX Binary, With Skin, 30 fps, In Place off
+- `walk_noskin.fbx`: the same walk, Without Skin
+- `SKM_Manny.fbx`: the UE5 mannequin exported from Unreal
+- `SK_Mannequin.fbx`: the UE4 mannequin (if available)

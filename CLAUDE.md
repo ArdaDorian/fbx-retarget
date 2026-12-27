@@ -1,50 +1,50 @@
 # FBX Retarget
 
-Mixamo animasyonlarını toplu halde Unreal mankenine (UE5, UE4) çeviren, lokal çalışan, açık kaynak masaüstü aracı.
-Tauri 2 + React + TypeScript arayüz, Rust çekirdek. Hedef platform önce Windows.
+A local, open source desktop tool that batch converts Mixamo animations to the Unreal mannequin (UE5, UE4).
+Tauri 2 + React + TypeScript UI, Rust core. Windows is the first target platform.
 
-**Neden var:** Bugün kullanılan ücretsiz dönüştürücü dosyaları tek tek çeviriyor; toplu çeviri ve Unreal/Blender'a doğrudan gönderme abonelik istiyor. Bu araçta ikisi de ücretsiz, hesapsız ve limitsiz.
+**Why it exists:** The free converter people use today processes files one at a time; batch conversion and sending directly to Unreal/Blender require a subscription. In this tool both are free, with no account and no limits.
 
-Önce oku: `docs/DESIGN.md` (ürün, akış, yol haritası). FBX veya retarget koduna dokunmadan önce: `docs/TECH-NOTES.md`.
+Read first: `docs/DESIGN.md` (product, flow, roadmap). Before touching FBX or retarget code: `docs/TECH-NOTES.md`.
 
-## Durum
-- M0 ve M1'in kodu yazıldı: `retarget-core` FBX okur, yazar, karşılaştırır. **DUR noktasında: çıktı Unreal'da henüz denenmedi**, denenmeden M2'ye geçme.
-- `reference/fbx_spike`: çekirdeğin çıktığı deneme. Take seçimi hatalıdır (boş take'i alabiliyor), düzeltilmişi çekirdekte.
-- `reference/python/mixamo_to_ue5.py`: retarget matematiğinin çalışan Blender taslağı. Yalnız yapay iskeletlerle denendi.
-- `reference/` salt okunur örnektir. Oradan taşı, ama orayı değiştirme ve derlemeye katma.
+## Status
+- The code for M0 and M1 is written: `retarget-core` reads, writes and compares FBX. **At a STOP point:** the first Unreal test failed and the cause has been found (`docs/TECH-NOTES.md`, null record). The fixed output has not been tried in Unreal yet; do not move on to M2 until it has.
+- `reference/fbx_spike`: the experiment the core grew out of. Its take selection is faulty (it can pick an empty take); the fixed version is in the core.
+- `reference/python/mixamo_to_ue5.py`: a working Blender draft of the retarget math. Only tried with synthetic skeletons.
+- `reference/` is a read-only example. Port from it, but do not change it or add it to the build.
 
-## Yapı
+## Layout
 ```
-src/                  React arayüz
-src-tauri/            Tauri kabuğu: ince komutlar, iş mantığı YOK
-crates/retarget-core/ FBX oku/yaz, profil, eşleştirme, retarget, ölçüm. Tauri'ye bağımlı DEĞİL
-crates/retarget-cli/  Çekirdeği terminalden çalıştırır, testler ve hata ayıklama için
-profiles/             İskelet profilleri (JSON)
-test-data/            Kullanıcının FBX'leri, git'e girmez
+src/                  React UI
+src-tauri/            Tauri shell: thin commands, NO business logic
+crates/retarget-core/ FBX read/write, profiles, mapping, retarget, metrics. Does NOT depend on Tauri
+crates/retarget-cli/  Runs the core from the terminal, for tests and debugging
+profiles/             Skeleton profiles (JSON)
+test-data/            The user's FBX files, not committed to git
 ```
 
-## Komutlar
-- Uygulama: `npm run tauri dev`
+## Commands
+- App: `npm run tauri dev`
 - Test: `cargo test --workspace`
-- Kontrol: `cargo clippy --workspace --all-targets -- -D warnings`, `cargo fmt --check`, `npm run build`
+- Check: `cargo clippy --workspace --all-targets -- -D warnings`, `cargo fmt --check`, `npm run build`
 
-Bir işi bitti saymadan önce test ve kontrol komutlarını çalıştır, sonucu olduğu gibi bildir.
+Before considering a task done, run the test and check commands and report the result as it is.
 
-## Değişmez kurallar
-1. **Python süreci yok.** Uygulama Python, Blender veya sidecar gerektirmez. Python yalnız Unreal/Blender'ın kendi içinde çalışan kısa gönderme script'lerinde kullanılır.
-2. **Retarget hesabı matematiktir.** Kare kare rotasyonu hiçbir model üretmez.
-3. **v0.1'de AI yok.** v0.2 ve v0.3 işlerini, istenmedikçe, altyapısı dahil yapma.
-4. **Tamamen lokal.** Hesap, telemetri veya internet isteği yok.
-5. **Lisans GPL-3.0-or-later.** Eklenen her bağımlılık GPL ile uyumlu olmalı.
-6. **Mixamo ve Epic dosyaları repoya girmez.** Model, animasyon veya bunlardan çıkarılmış duruş verisi commit edilmez. Profillerde yalnız kemik adları ve roller bulunur.
-7. **Mixamo verisi AI eğitiminde ve AI testinde kullanılmaz.** Adobe'nin şartları yasaklıyor.
-8. **Kullanıcının dosyasının üzerine yazma.** Çıktı ayrı klasöre gider.
+## Invariant rules
+1. **No Python process.** The app requires no Python, Blender or sidecar. Python is used only in short send scripts that run inside Unreal/Blender.
+2. **Retargeting is math.** No model generates per-frame rotations.
+3. **No AI in v0.1.** Do not do v0.2 or v0.3 work, including its infrastructure, unless asked.
+4. **Fully local.** No accounts, telemetry or internet requests.
+5. **License is GPL-3.0-or-later.** Every added dependency must be GPL compatible.
+6. **Mixamo and Epic files do not go into the repo.** Do not commit models, animations or pose data extracted from them. Profiles contain only bone names and roles.
+7. **Mixamo data is not used for AI training or AI testing.** Adobe's terms forbid it.
+8. **Never overwrite the user's files.** Output goes to a separate folder.
 
-## Çalışma biçimi
-- Kullanıcı söyleyene kadar commit, push ve remote ekleme yok.
-- Kullanıcıyla Türkçe konuş. Kod, yorum, commit ve README İngilizce.
-- Aynı anda tek aşama (`docs/DESIGN.md`, Yol haritası). Aşama başında kısa plan sun, onay al.
-- **DUR** işaretli noktalarda kullanıcı Unreal'da denemeden devam etme. Unreal'ı sen çalıştıramazsın, denenmemiş şeye "çalışıyor" deme.
-- Yeni bağımlılık eklemeden önce nedenini tek cümleyle yaz.
-- Çekirdek hataları tipli olsun (`thiserror`). Kullanıcı dosyası işleyen yolda `unwrap`/`expect` kullanma.
-- Kemik adı veya FBX davranışı tahmin etme, `test-data/` içindeki gerçek dosyadan oku.
+## Ways of working
+- No commit, push or adding a remote until the user says so.
+- Talk to the user in Turkish. Code, comments, commits and docs are in English.
+- One milestone at a time (`docs/DESIGN.md`, Roadmap). At the start of a milestone, present a short plan and get approval.
+- At points marked **STOP**, do not continue until the user has tried it in Unreal. You cannot run Unreal, so do not say something untested "works".
+- Before adding a new dependency, state the reason in one sentence.
+- Core errors are typed (`thiserror`). Do not use `unwrap`/`expect` on paths that process user files.
+- Do not guess bone names or FBX behavior; read them from the real files in `test-data/`.

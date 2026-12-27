@@ -1,64 +1,67 @@
-# Teknik notlar
+# Technical notes
 
-"Denendi" yazanlar ölçüldü. "Doğrula" yazanlar beklentidir, gerçek dosyada kontrol et.
+Items marked "Tested" have been measured. Items marked "Verify" are expectations; check them against a real file.
 
 ## Tauri + workspace
-- Kök `Cargo.toml` workspace olunca `[profile.release]` oraya taşınır, `src-tauri` içindeki yok sayılır.
-- Şablondaki `panic = "abort"` kaldırılmalı: toplu işte tek dosyadaki panic bütün uygulamayı kapatır.
-- `target/` köke taşınır: `.gitignore`'a ve Vite'ın `server.watch.ignored` listesine (`**/target/**`, `**/crates/**`) ekle.
-- Workspace'e `exclude = ["reference"]` yaz.
+- When the root `Cargo.toml` is a workspace, `[profile.release]` moves there; the one in `src-tauri` is ignored.
+- `panic = "abort"` from the template must be removed: in a batch job, a panic on a single file would close the whole app.
+- `target/` moves to the root: add it to `.gitignore` and to Vite's `server.watch.ignored` list (`**/target/**`, `**/crates/**`).
+- Add `exclude = ["reference"]` to the workspace.
 
 ## FBX
-- **Okuma:** `ufbx` 0.11. `evaluate_transform` ile kare kare yerel dönüşüm alınır; PreRotation/PostRotation çözülmüş gelir. C kodu derler, Windows'ta MSVC gerekir (Tauri zaten istiyor).
-- **Yazma:** `fbxcel` 0.9 (`writer`). Düşük seviyelidir, sahne yapısı elle kurulur. Çalışan düzen `fbx_spike/src/main.rs` içindeki `write` fonksiyonunda; güncel hâli `crates/retarget-core/src/fbx/write.rs`.
-- Zaman birimi: 1 saniye = 46186158000 tick. (Denendi)
-- Nesne adı biçimi: `Ad\0\x01Sınıf`. (Denendi)
-- Euler sırası eXYZ: `R = Rz * Ry * Rx`. `glam`'da `EulerRot::ZYX` ile çözülür, `(z, y, x)` döner. (Denendi)
-- Eğriye yazmadan önce açıları önceki kareye göre aç (`unwrap`), yoksa 360° sıçrama olur. (Denendi)
-- FileId, CreationTime ve footer sabitleri birbirine bağlı, birlikte değiştirme.
-- **Take seçimi:** en uzun take güvenilir değil. Denenen With Skin dosyada boş `Take 001` (3,33 sn), asıl `mixamo.com` take'inden (0,97 sn) uzun; spike boş olanı yazıyordu. Çekirdek, hareket içerenlerin en uzununu alır. Hiçbirinde hareket yoksa en uzununu alıp uyarır (tek pozluk dosya geçerlidir). `--take` ile elle seçilir. (Denendi)
-- Kare hızı 24, 25, 30, 60, 120'ye tam uymuyorsa (29,97 gibi) `TimeMode` özel (14) yazılır, değer `CustomFrameRate`'e girer. (`ufbx` ile denendi)
-- Kemik adı benzersiz olmayabilir; karşılaştırma hiyerarşi yoluyla yapılır.
-- Geri okuma testi aynı kütüphaneyle (`ufbx`) yapılır, Unreal'ın dosyayı açacağını kanıtlamaz.
-- Çıktıda mesh yok, yalnız iskelet ve animasyon var.
-- **Dinlenme duruşu:** `node.local_transform` kullanılıyor. Denenen With Skin Mixamo ve `SKM_Manny` dosyalarında bind pose ile aynı çıktı. `inspect` ikisini karşılaştırır, fark varsa uyarır; o durumda bind pose esas alınmalı, bu henüz yazılmadı.
-- **With Skin ↔ Without Skin** (aynı yürüyüş, `compare-rest`): 65 kemiğin hepsi ortak. En büyük açı farkı 1,1° (başparmaklar). Konum farkı bütün kemiklerde 1,54–1,61 cm, yani neredeyse tamamı iskeletin toptan kayması. Şimdilik kabul edildi, **M3'te değerlendirilecek**.
+- **Reading:** `ufbx` 0.11. Per-frame local transforms come from `evaluate_transform`; PreRotation/PostRotation arrive already resolved. It compiles C code and needs MSVC on Windows (Tauri requires it anyway).
+- **Writing:** `fbxcel` 0.9 (`writer`). It is low level; the scene structure is built by hand. A working layout is in the `write` function in `fbx_spike/src/main.rs`; the current version is `crates/retarget-core/src/fbx/write.rs`.
+- **Null record:** the `AnimationStack` and `AnimationLayer` nodes must end with a null record even if they have no children. If it is missing, Unreal says "There was nothing to import from the provided source data"; `ufbx` and Blender do not notice. `fbxcel` writes this record only for nodes with children (or without attributes), so a `Weight` property with its default value is added to `AnimationLayer`. Regression test: `tests/binary_layout.rs`. Evidence: when `walk_noskin.fbx` was rewritten as is with `fbxcel`, Unreal did not accept it; adding only this record made the file byte-for-byte identical to the original. Blender's `encode_bin.py` has the same exception. (Tested)
+- The `A+` flag, `PropertyTemplate`, `SceneInfo` and `RotationActive`, which Mixamo has and we do not, did not fix this error. Whether they are also required is unknown, because they were tried before the null record was fixed (verify).
+- Footer padding: Blender's writer writes 16 bytes of padding when the position is already a multiple of 16, `fbxcel` writes 0. The effect on Unreal is unknown (verify).
+- Time unit: 1 second = 46186158000 ticks. (Tested)
+- Object name format: `Name\0\x01Class`. (Tested)
+- Euler order eXYZ: `R = Rz * Ry * Rx`. In `glam` it is decomposed with `EulerRot::ZYX`, which returns `(z, y, x)`. (Tested)
+- Before writing to a curve, unwrap angles against the previous frame, otherwise there are 360° jumps. (Tested)
+- The FileId, CreationTime and footer constants depend on each other; do not change them separately.
+- **Take selection:** the longest take is not reliable. In the tested With Skin file, the empty `Take 001` (3.33 s) is longer than the real `mixamo.com` take (0.97 s); the spike wrote the empty one. The core picks the longest take that contains motion. If none has motion, it picks the longest and warns (a single-pose file is valid). `--take` selects one manually. (Tested)
+- If the frame rate does not exactly match 24, 25, 30, 60 or 120 (e.g. 29.97), `TimeMode` is written as custom (14) and the value goes into `CustomFrameRate`. (Tested with `ufbx`)
+- Bone names may not be unique; comparison is done by hierarchy path.
+- The read-back test uses the same library (`ufbx`); it does not prove that Unreal will open the file.
+- The output has no mesh, only the skeleton and animation.
+- **Rest pose:** `node.local_transform` is used. On the tested With Skin Mixamo and `SKM_Manny` files it matched the bind pose. `inspect` compares the two and warns if they differ; in that case the bind pose should be used, which is not implemented yet.
+- **With Skin ↔ Without Skin** (same walk, `compare-rest`): all 65 bones are shared. The largest angle difference is 1.1° (thumbs). The position difference is 1.54–1.61 cm on all bones, so it is almost entirely a uniform shift of the skeleton. Accepted for now, **to be evaluated in M3**.
 
-## Koordinatlar
-- Mixamo Y-up, cm. Unreal'ın verdiği manken FBX'i farklı eksende olabilir. İki sahneyi önce ortak uzaya çevir, çıktıyı hedef dosyanın ayarlarıyla yaz.
-- Yüz yönünü varsayma. İki iskeletin dinlenme duruşunda kalçaların sağ-sol vektöründen hesapla, fark varsa yaw ile hizala.
+## Coordinates
+- Mixamo is Y-up, cm. The mannequin FBX from Unreal may use a different axis setup. Convert both scenes to a common space first, then write the output with the target file's settings.
+- Do not assume the facing direction. Compute it from the right-left hip vector in both skeletons' rest poses, and align with yaw if they differ.
 
 ## Retarget
-Kare başına, dünya uzayında, kökten uca:
+Per frame, in world space, from root to tip:
 ```
-delta  = kaynak_poz * inverse(kaynak_dinlenme)
-hedef  = delta * hizalama * hedef_dinlenme
-yerel  = inverse(ebeveyn_dünya) * hedef
+delta  = source_pose * inverse(source_rest)
+target = delta * alignment * target_rest
+local  = inverse(parent_world) * target
 ```
-- `hizalama`: hedef uzvun dinlenme yönünü kaynağın dinlenme yönüne çeviren en kısa dönüş (A-pose ↔ T-pose). Uç kemik ebeveyninkini alır, baş hariç.
-- En kısa dönüş, uzuv ekseni etrafındaki twist'i belirlemez. Dirsek/diz menteşe eksenini ikinci referans olarak kullan; ön kol ve elde bükülme en olası hata burada.
-- Kalça konumu bacak boyu oranıyla ölçeklenir. Diğer kemiklerin ötelemesi hedefin dinlenme değerinde kalır, kaynaktan kopyalanmaz.
-- Eşleşmeyen hedef kemik (twist, metacarpal, ara omurga) dinlenme yerel dönüşümünü korur.
+- `alignment`: the shortest rotation that turns the target limb's rest direction into the source's rest direction (A-pose ↔ T-pose). A tip bone takes its parent's, except the head.
+- The shortest rotation does not determine the twist around the limb axis. Use the elbow/knee hinge axis as a second reference; twisting in the forearm and hand is the most likely error here.
+- Hip position is scaled by the leg length ratio. Translations of other bones stay at the target's rest values; they are not copied from the source.
+- Unmapped target bones (twist, metacarpal, intermediate spine) keep their rest local transform.
 
-## İskelet farkları (gerçek dosyadan doğrula)
-| Bölge | Mixamo | UE5 | UE4 |
+## Skeleton differences (verify against a real file)
+| Area | Mixamo | UE5 | UE4 |
 |---|---|---|---|
-| Kök | yok, hareket `Hips`'te | `root` → `pelvis` | `root` → `pelvis` |
-| Omurga | `Spine`, `Spine1`, `Spine2` | `spine_01`…`spine_05` | `spine_01`…`spine_03` |
-| Boyun | `Neck` | `neck_01`, `neck_02` | `neck_01` |
-| Kol | `LeftShoulder`, `LeftArm`, `LeftForeArm`, `LeftHand` | `clavicle_l`, `upperarm_l`, `lowerarm_l`, `hand_l` | aynı |
-| Bacak | `LeftUpLeg`, `LeftLeg`, `LeftFoot`, `LeftToeBase` | `thigh_l`, `calf_l`, `foot_l`, `ball_l` | aynı |
-| Parmak | `LeftHandIndex1`…`4` (4 uç) | `index_metacarpal_l`, `index_01_l`…`03` | `index_01_l`…`03` |
+| Root | none, motion is on `Hips` | `root` → `pelvis` | `root` → `pelvis` |
+| Spine | `Spine`, `Spine1`, `Spine2` | `spine_01`…`spine_05` | `spine_01`…`spine_03` |
+| Neck | `Neck` | `neck_01`, `neck_02` | `neck_01` |
+| Arm | `LeftShoulder`, `LeftArm`, `LeftForeArm`, `LeftHand` | `clavicle_l`, `upperarm_l`, `lowerarm_l`, `hand_l` | same |
+| Leg | `LeftUpLeg`, `LeftLeg`, `LeftFoot`, `LeftToeBase` | `thigh_l`, `calf_l`, `foot_l`, `ball_l` | same |
+| Finger | `LeftHandIndex1`…`4` (4 is the tip) | `index_metacarpal_l`, `index_01_l`…`03` | `index_01_l`…`03` |
 
-- UE5 omurgası için başlangıç: Spine→01, Spine1→03, Spine2→05.
-- `ik_foot_*` ve `ik_hand_*` kemikleri ilgili ayak ve elin dönüşümünü izlemeli, yoksa Unreal'da IK kullanan karakterlerde ayak ve eller yanlış yere gider.
+- Starting point for the UE5 spine: Spine→01, Spine1→03, Spine2→05.
+- The `ik_foot_*` and `ik_hand_*` bones must follow the transform of the corresponding foot and hand, otherwise feet and hands end up in the wrong place on characters that use IK in Unreal.
 
 ## Root motion
-- Mixamo'da hareket `Hips` üzerinde. Yatay kısım `root`'a taşınır, kalan `pelvis`'te kalır; ikisinin toplamı değişmemeli (test yaz).
-- Kipler: yatay (varsayılan), yatay + dikey (zıplama, tırmanma), kapalı (yerinde).
+- In Mixamo, the motion is on `Hips`. The horizontal part moves to `root`, the rest stays on `pelvis`; the sum of the two must not change (write a test).
+- Modes: horizontal (default), horizontal + vertical (jumping, climbing), off (in place).
 
-## Ölçümler
-- **Uzuv yönü:** kaynak ve hedefte eşleşen kemikten çocuğuna giden vektörler arası açı.
-- **Ayak kayması:** ayak yerdeyken (yükseklik ve hız eşiği) yatay kayma, kaynağa göre.
-- **Titreme:** ardışık karelerde açısal ivme, kaynağa göre.
-- **Gömülme:** ayak ve parmak ucunun zeminin altına indiği en büyük mesafe.
+## Metrics
+- **Limb direction:** the angle between the bone-to-child vectors of mapped bones in source and target.
+- **Foot sliding:** horizontal sliding while the foot is on the ground (height and speed threshold), relative to the source.
+- **Jitter:** angular acceleration across consecutive frames, relative to the source.
+- **Penetration:** the largest distance the foot and toe tip go below the ground.

@@ -401,6 +401,10 @@ fn add_clip(skeleton: &Skeleton, clip: &Clip, model_ids: &[i64], ids: &mut Ids, 
         ],
         vec![node("Properties70", vec![], range)],
     ));
+    // The FBX SDK, and so Unreal, ignores all animation when the layer has no null record at
+    // its end. fbxcel only writes that record after children, so the layer must have one.
+    // 100 is the default weight.
+    let weight = property("Weight", "Number", "", "A", vec![Attr::F64(100.0)]);
     out.layers.push(node(
         "AnimationLayer",
         vec![
@@ -408,7 +412,7 @@ fn add_clip(skeleton: &Skeleton, clip: &Clip, model_ids: &[i64], ids: &mut Ids, 
             object_name("BaseLayer", "AnimLayer"),
             string(""),
         ],
-        vec![],
+        vec![node("Properties70", vec![], vec![weight])],
     ));
     out.connections.push(connect(layer, stack));
 
