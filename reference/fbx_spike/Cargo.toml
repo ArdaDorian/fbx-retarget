@@ -1,0 +1,10 @@
+[package]
+name = "fbx_spike"
+version = "0.1.0"
+edition = "2024"
+license = "GPL-3.0-or-later"
+
+[dependencies]
+fbxcel = { version = "0.9.0", features = ["writer", "tree"] }
+glam = "0.34.4"
+ufbx = "0.11.8"

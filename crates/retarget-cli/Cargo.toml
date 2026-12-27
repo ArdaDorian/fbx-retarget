@@ -1,0 +1,12 @@
+[package]
+name = "retarget-cli"
+description = "Command line front end for retarget-core"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+retarget-core = { path = "../retarget-core" }
+
+[dev-dependencies]
+glam = "0.34.4"
