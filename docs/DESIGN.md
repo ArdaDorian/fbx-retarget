@@ -12,13 +12,17 @@ The code is not specific to any skeleton. Each skeleton is a JSON file that maps
 
 ```json
 {
+  "format_version": 1,
   "id": "mixamo",
   "name": "Mixamo",
   "strip_prefix": ["^mixamorig\\d*:"],
   "roles": { "hips": "Hips", "upper_arm.L": "LeftArm" },
-  "required": ["hips", "head", "upper_arm.L"]
+  "required": ["hips", "head", "upper_arm.L"],
+  "follow": {}
 }
 ```
+
+`format_version` is checked first; an unsupported version is an error. Unknown fields are errors too, so pose data cannot slip in. Role names are listed in `crates/retarget-core/src/profile/role.rs`. Bones without a role (twist, metacarpal, IK) are listed, not treated as errors. Two bones with the same role are an error. `follow` is optional and names bones that copy the world transform of a role, such as `"ik_foot_l": "foot.L"`.
 
 The target mannequin's pose and proportions are NOT in the profile. The user provides the `SKM_Manny` FBX from Unreal once; the app reads it and stores it in the user's app data folder.
 
@@ -46,11 +50,12 @@ CLI: `retarget-cli roundtrip in.fbx out.fbx [--take "name"] [--force]`, `retarge
 **STOP:** the user imports the output into Unreal onto the original Mixamo skeleton and compares. If Unreal cannot open it, solve that first.
 
 ### M2 · Profiles
-Mixamo, UE5, UE4 profiles; loading, validation, auto-detection.
+Mixamo and UE5 profiles; loading, validation, auto-detection. The UE4 profile is added once a real UE4 mannequin FBX is available.
 **Done when:** all required bones match on the `test-data` files, and a missing bone produces a clear error.
 
 ### M3 · Single file retarget
 Pose correction, rotation transfer, root motion, IK bones, metrics.
+CLI: `retarget-cli retarget in.fbx out.fbx --target SKM_Manny.FBX [--root-motion horizontal|full|in-place]`, `retarget-cli rest in.fbx out.fbx`.
 **Done when:** mean limb direction error < 5°, root motion is on the `root` bone.
 **STOP:** the user tries it on Manny in Unreal. Shoulders, hands and feet get particular attention.
 

@@ -1,3 +1,4 @@
+use crate::model::Axis;
 use std::path::PathBuf;
 
 pub type Result<T> = std::result::Result<T, Error>;
@@ -41,4 +42,47 @@ pub enum Error {
     FrameCountMismatch(usize, usize),
     #[error("scene settings differ: {0}")]
     SettingsMismatch(String),
+    #[error("invalid skeleton profile: {0}")]
+    InvalidProfile(String),
+    #[error(
+        "skeleton profile format version {found} is not supported, this build reads version {supported}"
+    )]
+    ProfileVersion { found: u64, supported: u64 },
+    #[error(
+        "the scene axes are not a right handed system: up {up:?}, front {front:?}, right {right:?}"
+    )]
+    UnsupportedAxes { up: Axis, front: Axis, right: Axis },
+    #[error("cannot retarget: {0}")]
+    Retarget(String),
+    #[error("no known skeleton profile fits this file")]
+    UnknownSkeleton,
+    #[error("the closest skeleton profile is {profile}, but required bones are missing: {}", bones.join(", "))]
+    MissingBones { profile: String, bones: Vec<String> },
+    #[error(
+        "{} bones match the same role \"{role}\" of the {profile} profile: {}{}. \
+         The file may contain more than one character",
+        bones.len(),
+        bones.join(" and "),
+        more_roles(*other_roles)
+    )]
+    DuplicateRole {
+        profile: String,
+        role: String,
+        /// Name and hierarchy path of every bone that matches the role.
+        bones: Vec<String>,
+        /// How many more roles have the same problem.
+        other_roles: usize,
+    },
+    #[error("the bones match the {profile} profile by name but not by hierarchy: {}", problems.join("; "))]
+    HierarchyMismatch {
+        profile: String,
+        problems: Vec<String>,
+    },
+}
+
+fn more_roles(count: usize) -> String {
+    match count {
+        0 => String::new(),
+        _ => format!(" (and {count} more roles)"),
+    }
 }

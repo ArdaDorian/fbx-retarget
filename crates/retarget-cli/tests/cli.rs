@@ -1,5 +1,7 @@
 #[path = "../../retarget-core/tests/common/mod.rs"]
 mod common;
+#[path = "../../retarget-core/tests/common/humanoid.rs"]
+mod humanoid;
 
 use common::{moving_clip, skeleton, still_clip};
 use retarget_core::fbx::{FbxFile, write_file};
@@ -100,6 +102,75 @@ fn inspect_lists_every_take() {
         text.contains("\"mixamo.com\": 0.633 s, 20 frames, 6 moving bones"),
         "{text}"
     );
+}
+
+#[test]
+fn inspect_reports_the_profile() {
+    let dir = setup("profile", false);
+    let write = |name: &str, skeleton: &retarget_core::model::Skeleton| {
+        let clip = still_clip(skeleton, "pose", 1);
+        write_file(&dir.join(name), skeleton, &[clip], false).unwrap();
+    };
+    let mut skeleton = humanoid::humanoid("mixamo", "mixamorig1:");
+    write("good.fbx", &skeleton);
+    let (ok, text) = run(&dir, &["inspect", "good.fbx"]);
+    assert!(ok && text.contains("profile: Mixamo (mixamo)"), "{text}");
+    assert!(text.contains("matched roles: 52"), "{text}");
+    assert!(!text.contains("WARNING"), "{text}");
+
+    let head = skeleton.bones.iter_mut();
+    head.filter(|b| b.name == "mixamorig1:Head")
+        .for_each(|b| b.name = "mixamorig1:Skull".into());
+    write("no_head.fbx", &skeleton);
+    let (ok, text) = run(&dir, &["inspect", "no_head.fbx"]);
+    assert!(ok && text.contains("closest is Mixamo"), "{text}");
+    assert!(
+        text.contains("missing required: 1\n      Head (head)"),
+        "{text}"
+    );
+    assert!(text.contains("without a role (not an error): 1\n      mixamorig1:Skull"));
+
+    humanoid::add_character(&mut skeleton, "mixamo", "mixamorig2:");
+    write("two.fbx", &skeleton);
+    let (ok, text) = run(&dir, &["inspect", "two.fbx"]);
+    assert!(ok && text.contains("more than one character"), "{text}");
+
+    let (ok, text) = run(&dir, &["inspect", "in.fbx"]);
+    assert!(ok && text.contains("no known skeleton profile"), "{text}");
+}
+
+#[test]
+fn rest_writes_one_still_second() {
+    let dir = setup("rest_clip", true);
+    let (ok, text) = run(&dir, &["rest", "in.fbx", "out.fbx"]);
+    assert!(ok && text.contains("31 frames, 0 moving bones"), "{text}");
+}
+
+#[test]
+fn retarget_explains_what_does_not_fit() {
+    let dir = setup("retarget", true);
+    let skeleton = humanoid::humanoid("mixamo", "mixamorig:");
+    let clip = still_clip(&skeleton, "pose", 1);
+    write_file(&dir.join("mixamo.fbx"), &skeleton, &[clip], false).unwrap();
+    let args = ["retarget", "in.fbx", "out.fbx", "--target", "mixamo.fbx"];
+    let (ok, text) = run(&dir, &args);
+    assert!(
+        !ok && text.contains("in.fbx: no known skeleton profile"),
+        "{text}"
+    );
+    assert!(!dir.join("out.fbx").exists());
+
+    // the mannequin file is an input too
+    let args = [
+        "retarget",
+        "in.fbx",
+        "mixamo.fbx",
+        "--target",
+        "mixamo.fbx",
+        "--force",
+    ];
+    let (ok, text) = run(&dir, &args);
+    assert!(!ok && text.contains("output is an input file"), "{text}");
 }
 
 #[test]

@@ -8,7 +8,9 @@ Tauri 2 + React + TypeScript UI, Rust core. Windows is the first target platform
 Read first: `docs/DESIGN.md` (product, flow, roadmap). Before touching FBX or retarget code: `docs/TECH-NOTES.md`.
 
 ## Status
-- The code for M0 and M1 is written: `retarget-core` reads, writes and compares FBX. **At a STOP point:** the first Unreal test failed and the cause has been found (`docs/TECH-NOTES.md`, null record). The fixed output has not been tried in Unreal yet; do not move on to M2 until it has.
+- **M0 and M1 are done.** `retarget-core` reads, writes and compares FBX. The user imported the `walk_skin` and `walk_noskin` round trip outputs into Unreal and they match the originals.
+- **M2 is done** for Mixamo and UE5: `profiles/*.json`, recognition and validation. The UE4 profile waits for a real UE4 mannequin FBX.
+- The code for M3 (single file retarget) is written. **At a STOP point:** the output has not been tried on Manny in Unreal yet; do not move on to M4 until it has.
 - `reference/fbx_spike`: the experiment the core grew out of. Its take selection is faulty (it can pick an empty take); the fixed version is in the core.
 - `reference/python/mixamo_to_ue5.py`: a working Blender draft of the retarget math. Only tried with synthetic skeletons.
 - `reference/` is a read-only example. Port from it, but do not change it or add it to the build.

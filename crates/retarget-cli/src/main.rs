@@ -4,6 +4,10 @@ use retarget_core::compare::{
     Difference, MAX_ANGLE_DEG, MAX_POSITION, RestBone, compare_rest, compare_roundtrip,
 };
 use retarget_core::fbx::{FbxFile, write_file};
+use retarget_core::metrics::{MIN_BEND_DEG, Metrics, Stat, measure};
+use retarget_core::model::{Clip, Skeleton};
+use retarget_core::profile::{Profile, ProfileMatch, Role, detect, recognize};
+use retarget_core::retarget::{Retargeter, RootMotion, without_idle_parents};
 use retarget_core::take::{TakeInfo, TakeReason, choose_take};
 use std::error::Error;
 use std::ffi::OsString;
@@ -14,7 +18,11 @@ const USAGE: &str = "usage:
   retarget-cli inspect <file.fbx>
   retarget-cli roundtrip <in.fbx> <out.fbx> [--take <name>] [--force]
   retarget-cli compare-rest <a.fbx> <b.fbx>
+  retarget-cli retarget <in.fbx> <out.fbx> --target <mannequin.fbx>
+               [--root-motion horizontal|full|in-place] [--take <name>] [--force]
+  retarget-cli rest <in.fbx> <out.fbx> [--force]
 
+  rest     writes the rest pose of a skeleton as a clip of one second
   --take   convert this take instead of choosing one automatically
   --force  replace the output file if it exists (never the input)";
 
@@ -30,6 +38,19 @@ enum Command {
         force: bool,
     },
     CompareRest(PathBuf, PathBuf),
+    Retarget {
+        input: PathBuf,
+        output: PathBuf,
+        target: PathBuf,
+        take: Option<String>,
+        root_motion: RootMotion,
+        force: bool,
+    },
+    Rest {
+        input: PathBuf,
+        output: PathBuf,
+        force: bool,
+    },
 }
 
 fn main() -> ExitCode {
@@ -45,7 +66,27 @@ fn main() -> ExitCode {
             take,
             force,
         } => roundtrip(&input, &output, take.as_deref(), force),
-        Command::CompareRest(a, b) => rest(&a, &b),
+        Command::CompareRest(a, b) => compare(&a, &b),
+        Command::Retarget {
+            input,
+            output,
+            target,
+            take,
+            root_motion,
+            force,
+        } => retarget(
+            &input,
+            &output,
+            &target,
+            take.as_deref(),
+            root_motion,
+            force,
+        ),
+        Command::Rest {
+            input,
+            output,
+            force,
+        } => rest_clip(&input, &output, force),
     };
     match result {
         Ok(()) => ExitCode::SUCCESS,
@@ -59,28 +100,52 @@ fn main() -> ExitCode {
 /// `None` means the arguments make no sense and the usage should be shown.
 fn parse(args: impl Iterator<Item = OsString>) -> Option<Command> {
     let (mut words, mut take, mut force) = (vec![], None, false);
+    let (mut target, mut root_motion) = (None, None);
     let mut args = args;
     while let Some(arg) = args.next() {
         match arg.to_str() {
             Some("--take") => take = Some(args.next()?.into_string().ok()?),
             Some("--force") => force = true,
+            Some("--target") => target = Some(PathBuf::from(args.next()?)),
+            Some("--root-motion") => {
+                root_motion = Some(match args.next()?.to_str()? {
+                    "horizontal" => RootMotion::Horizontal,
+                    "full" => RootMotion::Full,
+                    "in-place" => RootMotion::InPlace,
+                    _ => return None,
+                });
+            }
             Some(flag) if flag.starts_with("--") => return None,
             _ => words.push(arg),
         }
     }
-    let plain = take.is_none() && !force;
+    let retarget_only = target.is_some() || root_motion.is_some();
+    let plain = take.is_none() && !force && !retarget_only;
     let mut words = words.into_iter();
     let name = words.next()?;
     let paths: Vec<PathBuf> = words.map(PathBuf::from).collect();
     match (name.to_str()?, paths.as_slice()) {
         ("inspect", [path]) if plain => Some(Command::Inspect(path.clone())),
-        ("roundtrip", [input, output]) => Some(Command::Roundtrip {
+        ("roundtrip", [input, output]) if !retarget_only => Some(Command::Roundtrip {
             input: input.clone(),
             output: output.clone(),
             take,
             force,
         }),
         ("compare-rest", [a, b]) if plain => Some(Command::CompareRest(a.clone(), b.clone())),
+        ("retarget", [input, output]) => Some(Command::Retarget {
+            input: input.clone(),
+            output: output.clone(),
+            target: target?,
+            take,
+            root_motion: root_motion.unwrap_or_default(),
+            force,
+        }),
+        ("rest", [input, output]) if take.is_none() && !retarget_only => Some(Command::Rest {
+            input: input.clone(),
+            output: output.clone(),
+            force,
+        }),
         _ => None,
     }
 }
@@ -119,6 +184,7 @@ fn inspect(path: &Path) -> Outcome {
     let takes = file.takes();
     println!("  takes: {}", takes.len());
     print_takes(&takes);
+    print_profile(skeleton)?;
     println!("  hierarchy:");
     let mut depth: Vec<usize> = Vec::with_capacity(skeleton.bones.len());
     for bone in &skeleton.bones {
@@ -135,11 +201,59 @@ fn inspect(path: &Path) -> Outcome {
     Ok(())
 }
 
+/// A file that fits no profile is worth a warning here, not a failure: inspecting it is how
+/// the user finds out why.
+fn print_profile(skeleton: &Skeleton) -> Outcome {
+    let Some(found) = detect(&Profile::builtin()?, skeleton) else {
+        println!("  profile: none");
+        println!("  WARNING: no known skeleton profile fits this file");
+        return Ok(());
+    };
+    let ProfileMatch {
+        profile_id,
+        profile_name,
+        ..
+    } = &found;
+    match found.check(skeleton) {
+        Ok(()) => println!("  profile: {profile_name} ({profile_id})"),
+        Err(error) => {
+            println!("  profile: not recognized, closest is {profile_name} ({profile_id})");
+            println!("  WARNING: {error}");
+        }
+    }
+    println!("    matched roles: {}", found.bones.len());
+    for (role, &bone) in &found.bones {
+        println!(
+            "      {:<14} {}",
+            role.to_string(),
+            skeleton.bones[bone].name
+        );
+    }
+    let expected = |missing: &[(Role, String)]| {
+        let names = missing
+            .iter()
+            .map(|(role, bone)| format!("{bone} ({role})"));
+        names.collect::<Vec<_>>()
+    };
+    print_names("missing required", &expected(&found.missing_required));
+    print_names("missing optional", &expected(&found.missing_optional));
+    let without_role = found.without_role.iter();
+    let without_role: Vec<_> = without_role
+        .map(|&i| skeleton.bones[i].name.clone())
+        .collect();
+    print_names("bones without a role (not an error)", &without_role);
+    Ok(())
+}
+
+fn print_names(label: &str, names: &[String]) {
+    println!("    {label}: {}", names.len());
+    for name in names {
+        println!("      {name}");
+    }
+}
+
 /// Reversed, because the caller pops from the end.
-fn roots_or_children(
-    skeleton: &retarget_core::model::Skeleton,
-    parent: Option<usize>,
-) -> Vec<usize> {
+fn roots_or_children(skeleton: &Skeleton, parent: Option<usize>) -> Vec<usize> {
     let bones = skeleton.bones.iter().enumerate().rev();
     bones
         .filter(|(_, b)| b.parent == parent)
@@ -157,18 +271,30 @@ fn print_takes(takes: &[TakeInfo]) {
 }
 
 fn roundtrip(input: &Path, output: &Path, take: Option<&str>, force: bool) -> Outcome {
-    if is_same_file(input, output) {
-        return Err("the output is the input file, choose another path".into());
+    check_output(output, &[input], force)?;
+    let source = open(input)?;
+    println!("{}", input.display());
+    let clip = read_take(&source, take)?;
+    write_checked(output, source.skeleton(), &clip, force)
+}
+
+/// Never replaces an input, and other files only when asked to.
+fn check_output(output: &Path, inputs: &[&Path], force: bool) -> Outcome {
+    if inputs.iter().any(|input| is_same_file(input, output)) {
+        return Err("the output is an input file, choose another path".into());
     }
     if output.exists() && !force {
         let path = output.display();
         return Err(format!("{path} already exists, use --force to replace it").into());
     }
-    let source = open(input)?;
+    Ok(())
+}
+
+/// Reads the requested or best take and says why it was chosen.
+fn read_take(source: &FbxFile, take: Option<&str>) -> Outcome<Clip> {
     let takes = source.takes();
     let choice = choose_take(&takes, take)?;
     let chosen = &takes[choice.index];
-    println!("{}", input.display());
     print_takes(&takes);
     let reason = match choice.reason {
         TakeReason::Requested => "requested with --take",
@@ -177,22 +303,21 @@ fn roundtrip(input: &Path, output: &Path, take: Option<&str>, force: bool) -> Ou
         TakeReason::LongestStill => "no take has motion, this is the longest",
     };
     println!("  chosen: \"{}\" ({reason})", chosen.name);
+    Ok(source.read_clip(choice.index)?)
+}
 
-    let clip = source.read_clip(choice.index)?;
-    write_file(
-        output,
-        source.skeleton(),
-        std::slice::from_ref(&clip),
-        force,
-    )?;
+/// Writes the clip, reads it back and compares.
+fn write_checked(output: &Path, skeleton: &Skeleton, clip: &Clip, force: bool) -> Outcome {
+    write_file(output, skeleton, std::slice::from_ref(clip), force)?;
 
     let written = open(output)?;
     let back = written.read_clip(0)?;
-    let report = compare_roundtrip((source.skeleton(), &clip), (written.skeleton(), &back))?;
+    let report = compare_roundtrip((skeleton, clip), (written.skeleton(), &back))?;
+    println!("  written file, read back:");
     print_difference("rest pose", &report.rest);
     print_difference("animation", &report.animation);
     if !report.within_tolerance() {
-        return Err(format!("{} differs from the source", output.display()).into());
+        return Err(format!("{} differs from what was written", output.display()).into());
     }
     let moving = back.moving_bones();
     let summary = format!("{} frames, {moving} moving bones", back.frames.len());
@@ -205,9 +330,87 @@ fn roundtrip(input: &Path, output: &Path, take: Option<&str>, force: bool) -> Ou
     Ok(())
 }
 
+fn retarget(
+    input: &Path,
+    output: &Path,
+    target: &Path,
+    take: Option<&str>,
+    root_motion: RootMotion,
+    force: bool,
+) -> Outcome {
+    check_output(output, &[input, target], force)?;
+    let (source, mannequin) = (open(input)?, open(target)?);
+    println!("{}", input.display());
+    let clip = read_take(&source, take)?;
+    let profiles = Profile::builtin()?;
+    let mut skeleton = without_idle_parents(mannequin.skeleton());
+    let in_file = |path: &Path, e| format!("{}: {e}", path.display());
+    let from = recognize(&profiles, source.skeleton()).map_err(|e| in_file(input, e))?;
+    let to = recognize(&profiles, &skeleton).map_err(|e| in_file(target, e))?;
+    println!("  {} -> {}", from.profile_name, to.profile_name);
+    let retargeter = Retargeter::new((source.skeleton(), &from), (&skeleton, &to))?;
+    println!(
+        "  scale {:.4}, turned {:.2} deg, root motion {root_motion:?}",
+        retargeter.scale(),
+        retargeter.yaw_deg()
+    );
+    let result = retargeter.apply(&clip, root_motion)?;
+    let metrics = measure(&retargeter, &clip, &result, root_motion, MIN_BEND_DEG)?;
+    print_metrics(&metrics);
+    skeleton.settings.fps = source.skeleton().settings.fps;
+    write_checked(output, &skeleton, &result, force)
+}
+
+fn print_metrics(m: &Metrics) {
+    let line = |label: &str, unit: &str, stat: &Stat| {
+        let Some((role, frame)) = stat.max_at else {
+            println!("    {label:<34} not measured");
+            return;
+        };
+        println!(
+            "    {label:<34} mean {:>8.2}  max {:>8.2} {unit}  ({role}, frame {frame})",
+            stat.mean(),
+            stat.max
+        );
+    };
+    println!("  difference from the source:");
+    line("arm and leg direction", "deg", &m.limb_direction);
+    line("hand and finger direction", "deg", &m.finger_direction);
+    line("elbow bend plane", "deg", &m.elbow_plane);
+    line("knee bend plane", "deg", &m.knee_plane);
+    line("palm normal", "deg", &m.palm);
+    line("foot and toe height", "cm", &m.foot_height);
+    println!("  source and target on their own:");
+    for (label, unit, pair) in [
+        ("elbow hinge off bend plane", "deg", &m.elbow_hinge),
+        ("knee hinge off bend plane", "deg", &m.knee_hinge),
+        ("hand twist on forearm", "deg", &m.wrist_twist),
+        ("standing foot slide", "cm/s", &m.foot_slide),
+        ("foot below rest height", "cm", &m.penetration),
+        ("jitter", "deg/s2", &m.jitter),
+    ] {
+        line(&format!("{label}, source"), unit, &pair.source);
+        line(&format!("{label}, target"), unit, &pair.target);
+    }
+}
+
+/// One second of the rest pose, to check writing and axes without any retargeting.
+fn rest_clip(input: &Path, output: &Path, force: bool) -> Outcome {
+    check_output(output, &[input], force)?;
+    let source = open(input)?;
+    println!("{}", input.display());
+    let skeleton = without_idle_parents(source.skeleton());
+    let frames = skeleton.settings.fps.round() as usize + 1;
+    let clip = Clip {
+        name: "rest".into(),
+        frames: vec![skeleton.rest_locals(); frames],
+    };
+    write_checked(output, &skeleton, &clip, force)
+}
+
 fn print_difference(label: &str, d: &Difference) {
     println!(
-        "  {label} difference: position {:.6}, angle {:.6} deg, scale {:.6}",
+        "    {label} difference: position {:.6}, angle {:.6} deg, scale {:.6}",
         d.position.value, d.angle.value, d.scale.value
     );
 }
@@ -219,7 +422,7 @@ fn is_same_file(a: &Path, b: &Path) -> bool {
     }
 }
 
-fn rest(a: &Path, b: &Path) -> Outcome {
+fn compare(a: &Path, b: &Path) -> Outcome {
     let (file_a, file_b) = (open(a)?, open(b)?);
     let (sa, sb) = (&file_a.skeleton().settings, &file_b.skeleton().settings);
     if (sa.up, sa.front, sa.coord, sa.unit_cm) != (sb.up, sb.front, sb.coord, sb.unit_cm) {
@@ -295,6 +498,10 @@ mod tests {
             &["roundtrip", "a", "b", "--take"],
             &["roundtrip", "a", "b", "--tkae", "x"],
             &["unknown", "a"],
+            &["retarget", "a", "b"],
+            &["retarget", "a", "b", "--target", "t", "--root-motion", "up"],
+            &["roundtrip", "a", "b", "--target", "t"],
+            &["rest", "a", "b", "--take", "x"],
         ] {
             assert_eq!(parse_words(words), None, "{words:?}");
         }
