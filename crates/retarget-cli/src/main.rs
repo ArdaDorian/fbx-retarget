@@ -1,5 +1,9 @@
 //! Runs retarget-core from the terminal, for testing and debugging.
 
+use retarget_core::batch::{
+    Entry, Event, OnExisting, Options, Outcome as FileOutcome, Target, collect, default_workers,
+    plan, report, run,
+};
 use retarget_core::compare::{
     Difference, MAX_ANGLE_DEG, MAX_POSITION, RestBone, compare_rest, compare_roundtrip,
 };
@@ -8,11 +12,13 @@ use retarget_core::metrics::{MIN_BEND_DEG, Metrics, Stat, measure};
 use retarget_core::model::{Clip, Skeleton};
 use retarget_core::profile::{Profile, ProfileMatch, Role, detect, recognize};
 use retarget_core::retarget::{Retargeter, RootMotion, without_idle_parents};
-use retarget_core::take::{TakeInfo, TakeReason, choose_take};
+use retarget_core::take::{TakeInfo, TakeReason, choose_take, clean_take_name};
 use std::error::Error;
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
+use std::sync::atomic::AtomicBool;
+use std::time::Instant;
 
 const USAGE: &str = "usage:
   retarget-cli inspect <file.fbx>
@@ -20,8 +26,12 @@ const USAGE: &str = "usage:
   retarget-cli compare-rest <a.fbx> <b.fbx>
   retarget-cli retarget <in.fbx> <out.fbx> --target <mannequin.fbx>
                [--root-motion horizontal|full|in-place] [--take <name>] [--force]
+  retarget-cli batch <file or folder>... --out <folder> --target <mannequin.fbx>
+               [--root-motion horizontal|full|in-place]
+               [--existing skip|keep-both|replace] [--workers <n>]
   retarget-cli rest <in.fbx> <out.fbx> [--force]
 
+  batch    converts every FBX file, by default skipping those with an existing output
   rest     writes the rest pose of a skeleton as a clip of one second
   --take   convert this take instead of choosing one automatically
   --force  replace the output file if it exists (never the input)";
@@ -50,6 +60,13 @@ enum Command {
         input: PathBuf,
         output: PathBuf,
         force: bool,
+    },
+    Batch {
+        inputs: Vec<PathBuf>,
+        output: PathBuf,
+        target: PathBuf,
+        options: Options,
+        workers: usize,
     },
 }
 
@@ -87,6 +104,13 @@ fn main() -> ExitCode {
             output,
             force,
         } => rest_clip(&input, &output, force),
+        Command::Batch {
+            inputs,
+            output,
+            target,
+            options,
+            workers,
+        } => batch(&inputs, &output, &target, options, workers),
     };
     match result {
         Ok(()) => ExitCode::SUCCESS,
@@ -101,11 +125,22 @@ fn main() -> ExitCode {
 fn parse(args: impl Iterator<Item = OsString>) -> Option<Command> {
     let (mut words, mut take, mut force) = (vec![], None, false);
     let (mut target, mut root_motion) = (None, None);
+    let (mut out, mut existing, mut workers) = (None, None, None);
     let mut args = args;
     while let Some(arg) = args.next() {
         match arg.to_str() {
             Some("--take") => take = Some(args.next()?.into_string().ok()?),
             Some("--force") => force = true,
+            Some("--out") => out = Some(PathBuf::from(args.next()?)),
+            Some("--workers") => workers = Some(args.next()?.to_str()?.parse().ok()?),
+            Some("--existing") => {
+                existing = Some(match args.next()?.to_str()? {
+                    "skip" => OnExisting::Skip,
+                    "keep-both" => OnExisting::KeepBoth,
+                    "replace" => OnExisting::Replace,
+                    _ => return None,
+                });
+            }
             Some("--target") => target = Some(PathBuf::from(args.next()?)),
             Some("--root-motion") => {
                 root_motion = Some(match args.next()?.to_str()? {
@@ -124,6 +159,22 @@ fn parse(args: impl Iterator<Item = OsString>) -> Option<Command> {
     let mut words = words.into_iter();
     let name = words.next()?;
     let paths: Vec<PathBuf> = words.map(PathBuf::from).collect();
+    if name == "batch" {
+        let ok = !paths.is_empty() && take.is_none() && !force;
+        return ok.then_some(Command::Batch {
+            inputs: paths,
+            output: out?,
+            target: target?,
+            options: Options {
+                root_motion: root_motion.unwrap_or_default(),
+                existing: existing.unwrap_or_default(),
+            },
+            workers: workers.unwrap_or_else(default_workers),
+        });
+    }
+    if out.is_some() || existing.is_some() || workers.is_some() {
+        return None;
+    }
     match (name.to_str()?, paths.as_slice()) {
         ("inspect", [path]) if plain => Some(Command::Inspect(path.clone())),
         ("roundtrip", [input, output]) if !retarget_only => Some(Command::Roundtrip {
@@ -354,11 +405,61 @@ fn retarget(
         retargeter.scale(),
         retargeter.yaw_deg()
     );
-    let result = retargeter.apply(&clip, root_motion)?;
+    let mut result = retargeter.apply(&clip, root_motion)?;
+    let stem = input.file_stem().unwrap_or_default();
+    result.name = clean_take_name(&stem.to_string_lossy());
     let metrics = measure(&retargeter, &clip, &result, root_motion, MIN_BEND_DEG)?;
     print_metrics(&metrics);
     skeleton.settings.fps = source.skeleton().settings.fps;
     write_checked(output, &skeleton, &result, force)
+}
+
+fn batch(
+    inputs: &[PathBuf],
+    output: &Path,
+    target_path: &Path,
+    options: Options,
+    workers: usize,
+) -> Outcome {
+    let target =
+        Target::open(target_path).map_err(|e| format!("{}: {e}", target_path.display()))?;
+    let found = collect(inputs, Some(output));
+    for problem in &found.problems {
+        println!("WARNING: {problem}");
+    }
+    let jobs = plan(&found.files, output, &[target_path])?;
+    let start = Instant::now();
+    let on_event = |event: Event| {
+        if let Event::Finished(index, outcome) = event {
+            let word = match outcome {
+                FileOutcome::Converted { .. } if outcome.has_warnings() => "converted, warning",
+                FileOutcome::Converted { .. } => "converted",
+                FileOutcome::Skipped => "skipped",
+                FileOutcome::Failed { .. } => "FAILED",
+                FileOutcome::Cancelled => "cancelled",
+            };
+            println!("  {word}: {}", jobs[index].input.display());
+        }
+    };
+    let cancel = AtomicBool::new(false);
+    let outcomes = run(&jobs, &target, options, workers, &cancel, &on_event);
+    let seconds = start.elapsed().as_secs_f64();
+    let failed = outcomes.iter();
+    let failed = failed.filter(|o| matches!(o, FileOutcome::Failed { .. }));
+    let failed = failed.count();
+    let entries = found.files.iter().zip(outcomes);
+    let entries: Vec<_> = entries
+        .map(|(file, outcome)| Entry {
+            name: file.relative.display().to_string(),
+            outcome,
+        })
+        .collect();
+    println!("\n{}", report(&entries));
+    println!("{seconds:.2} s with up to {workers} files at once");
+    match failed {
+        0 => Ok(()),
+        n => Err(format!("{n} files failed").into()),
+    }
 }
 
 fn print_metrics(m: &Metrics) {
@@ -502,6 +603,10 @@ mod tests {
             &["retarget", "a", "b", "--target", "t", "--root-motion", "up"],
             &["roundtrip", "a", "b", "--target", "t"],
             &["rest", "a", "b", "--take", "x"],
+            &["batch", "a", "--target", "t"],
+            &["batch", "--out", "o", "--target", "t"],
+            &["batch", "a", "--out", "o", "--target", "t", "--force"],
+            &["rest", "a", "b", "--out", "o"],
         ] {
             assert_eq!(parse_words(words), None, "{words:?}");
         }

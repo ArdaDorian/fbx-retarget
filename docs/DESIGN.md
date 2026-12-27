@@ -4,6 +4,7 @@
 - **v0.1:** batch Mixamo → UE5 and UE4 conversion, root motion, sending to Unreal and Blender, a drag-and-drop window. No AI.
 - **v0.2:** 3D preview (three.js), an AI model that recognizes bone structure, humanoid rigs other than Mixamo.
 - **v0.3:** MCP server (`rmcp`), AI that fixes results on command, foot contact model.
+- **After v0.1, not scheduled:** foot IK, so that feet neither sink into the floor nor slide (see the known limit in `TECH-NOTES.md`).
 - **Later:** Unity, creature rigs.
 - **Out of scope:** auto-rigging, skin weight painting, animation generation.
 
@@ -61,7 +62,17 @@ CLI: `retarget-cli retarget in.fbx out.fbx --target SKM_Manny.FBX [--root-motion
 
 ### M4 · Batch conversion and UI
 Folder or file drag-and-drop, parallel processing, progress, cancel, result report.
+- Adding files does not start anything. "Convert" is disabled while something is missing and says what. Settings and the list are locked during a conversion.
+- Subfolders are kept in the output. Two inputs that would share an output name get a number.
+- When outputs exist, the app asks: Skip (default), Keep both or Replace. Inputs are never replaced, and their own folder cannot be the output folder.
+- A file is written under a temporary name, read back, compared, and only then moved into place. Cancelling, a failure or closing the window leaves no partial files.
+- Files with warnings count as converted. Warnings: feet more than 6 cm deeper below the floor than in the source, no motion, more than one take with motion.
+- The take is named after the input file, reduced to ASCII letters, digits, `_` and `-`.
+- Up to 8 files at once, leaving one core free. Each file is guarded against panics. A memory error inside the C code of ufbx would still close the app; accepted.
+
+CLI: `retarget-cli batch <file or folder>... --out <folder> --target SKM_Manny.FBX [--root-motion ...] [--existing skip|keep-both|replace] [--workers n]`.
 **Done when:** 50 files in one operation; a broken file among them does not stop the others, and the UI does not freeze.
+**STOP:** the user tries the window and imports an output into Unreal to check the take name.
 
 ### M5 · Sending
 Unreal: the Python Remote Execution protocol is spoken from Rust, FBX files are imported with the chosen Skeleton. Blender: a small add-on (GPL). If there is no connection, the screen says what to do.

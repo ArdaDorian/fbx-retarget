@@ -1,5 +1,6 @@
-//! Reads, writes and compares FBX skeletons and their animation.
+//! Reads and writes FBX animation and retargets it between skeletons.
 
+pub mod batch;
 pub mod compare;
 pub mod error;
 pub mod fbx;

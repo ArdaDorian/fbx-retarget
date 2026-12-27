@@ -174,6 +174,18 @@ fn retarget_explains_what_does_not_fit() {
 }
 
 #[test]
+fn batch_reports_every_file_and_fails_when_one_does() {
+    let dir = setup("batch", true);
+    let mannequin = humanoid::humanoid("ue5", "");
+    let clip = still_clip(&mannequin, "pose", 1);
+    write_file(&dir.join("manny.fbx"), &mannequin, &[clip], false).unwrap();
+    let args = ["batch", "in.fbx", "--out", "out", "--target", "manny.fbx"];
+    let (ok, text) = run(&dir, &args);
+    assert!(!ok && text.contains("1 files: 0 converted"), "{text}");
+    assert!(text.contains("in.fbx: no known skeleton"), "{text}");
+}
+
+#[test]
 fn compare_rest_of_identical_files_is_zero() {
     let dir = setup("rest", true);
     let (ok, text) = run(&dir, &["compare-rest", "in.fbx", "in.fbx"]);

@@ -68,6 +68,8 @@ pub struct Metrics {
     pub foot_slide: Pair,
     /// How far foot and toe joints go below their rest height.
     pub penetration: Pair,
+    /// How much deeper than the source they go, in the same frame.
+    pub foot_sink: Stat,
     /// Height of foot and toe joints over their rest height, against the source.
     pub foot_height: Stat,
     /// Angular acceleration of the bones in degrees per second squared.
@@ -221,6 +223,8 @@ fn feet(
                 let (ha, hb) = (rise(a, i, pa) * retargeter.scale, rise(b, j, pb));
                 metrics.penetration.source.add((-ha).max(0.0), role, frame);
                 metrics.penetration.target.add((-hb).max(0.0), role, frame);
+                let extra = (-hb).max(0.0) - (-ha).max(0.0);
+                metrics.foot_sink.add(extra.max(0.0), role, frame);
                 metrics.foot_height.add((hb - ha).abs(), role, frame);
             }
             if limb != Limb::Toe || root_motion == RootMotion::InPlace {

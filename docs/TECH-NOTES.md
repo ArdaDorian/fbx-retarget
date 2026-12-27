@@ -43,9 +43,9 @@ local  = inverse(parent_world) * target
 - The Mixamo elbow is perfectly straight in the rest pose (0.00°) and shows no hinge. Limbs bent less than 10° take it from the body instead: elbows bend forward from a T-pose, knees backward. In `walk_skin.fbx` the real elbow bend plane matches this axis to 0.00°. (Tested)
 - Direction, bend plane and palm errors are zero by construction. They catch bugs, they do not prove quality. The hinge metric is independent: it is not zero in mocap clips (up to 57° in `dance.fbx`), but source and target agree.
 - The bend between two mapped spine or neck bones is spread over the bones in between. It halves the largest bend of a single joint (54° → 27° in `dance.fbx`) and moves the hands by up to 7 cm (`jump.fbx`).
-- **Known limit:** Manny's foot is longer than Mixamo's for its leg length (16.8 cm against 13.8 × 0.962). When the heel lifts, the toe joint goes up to 4.9 cm below its rest height, and standing feet slide more than in the source. Ankle height is right to about 0.6 cm on average. Fixing this needs foot IK, which is not implemented.
+- **Known limit:** Manny's foot is longer than Mixamo's for its leg length (16.8 cm against 13.8 × 0.962). When the heel lifts, the toe joint goes up to 4.9 cm below its rest height, and standing feet slide more than in the source. Ankle height is right to about 0.6 cm on average. In Unreal it shows as feet sinking slightly into the floor in two places of `dance.fbx`; walk and jump look right. Fixing this needs foot IK, planned for after v0.1.
 - Hip position is scaled by the leg length ratio. Translations of other bones stay at the target's rest values; they are not copied from the source.
-- Other unmapped target bones (twist, metacarpal) keep their rest local transform.
+- Other unmapped target bones (twist, metacarpal) keep their rest local transform. With up to 65° of hand twist (`dance.fbx`) the wrist still looks fine in Unreal, so twist is not spread over the forearm twist bones. (Tested)
 
 ## Skeleton differences
 The Mixamo and UE5 columns were read from `walk_skin.fbx`, `walk_noskin.fbx` and `SKM_Manny.FBX` (Tested). The UE4 column is not confirmed with a real file, and there is no UE4 profile yet (verify).
@@ -73,4 +73,5 @@ The Mixamo and UE5 columns were read from `walk_skin.fbx`, `walk_noskin.fbx` and
 - **Limb direction:** the angle between the bone-to-child vectors of mapped bones in source and target.
 - **Foot sliding:** horizontal sliding while the foot is on the ground (height and speed threshold), relative to the source.
 - **Jitter:** angular acceleration across consecutive frames, relative to the source.
+- **Foot sink:** how much deeper than the source the feet go in the same frame. Above 6 cm a batch warns; 4.9 cm in `dance.fbx` was judged acceptable in Unreal.
 - **Penetration:** the largest distance the foot and toe joints go below their rest height.

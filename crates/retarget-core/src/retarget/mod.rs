@@ -10,12 +10,14 @@ use crate::model::{Clip, Skeleton, Trs, WorldPose};
 use crate::profile::{ProfileMatch, Role};
 use crate::{Error, Result};
 use glam::{DMat4, DQuat, DVec3};
+use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
 const MIN_YAW_DEG: f64 = 1.0;
 
 /// Where the travel of the hips goes.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
 pub enum RootMotion {
     /// The horizontal part moves to the root bone, the height stays on the hips.
     #[default]

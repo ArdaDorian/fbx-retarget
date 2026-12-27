@@ -10,7 +10,8 @@ Read first: `docs/DESIGN.md` (product, flow, roadmap). Before touching FBX or re
 ## Status
 - **M0 and M1 are done.** `retarget-core` reads, writes and compares FBX. The user imported the `walk_skin` and `walk_noskin` round trip outputs into Unreal and they match the originals.
 - **M2 is done** for Mixamo and UE5: `profiles/*.json`, recognition and validation. The UE4 profile waits for a real UE4 mannequin FBX.
-- The code for M3 (single file retarget) is written. **At a STOP point:** the output has not been tried on Manny in Unreal yet; do not move on to M4 until it has.
+- **M3 is done** (single file retarget). The user imported all five outputs onto `SK_Mannequin` in Unreal and they play correctly. Feet sink slightly into the floor in two places of the dance; foot IK is planned for after v0.1. Twist bones stay at rest by decision: the wrist looked fine.
+- The code for M4 (batch conversion and UI) is written. **At a STOP point:** the user has not tried the window yet, nor imported an output with the new take name into Unreal; do not move on to M5 until both are done.
 - `reference/fbx_spike`: the experiment the core grew out of. Its take selection is faulty (it can pick an empty take); the fixed version is in the core.
 - `reference/python/mixamo_to_ue5.py`: a working Blender draft of the retarget math. Only tried with synthetic skeletons.
 - `reference/` is a read-only example. Port from it, but do not change it or add it to the build.
@@ -19,7 +20,7 @@ Read first: `docs/DESIGN.md` (product, flow, roadmap). Before touching FBX or re
 ```
 src/                  React UI
 src-tauri/            Tauri shell: thin commands, NO business logic
-crates/retarget-core/ FBX read/write, profiles, mapping, retarget, metrics. Does NOT depend on Tauri
+crates/retarget-core/ FBX read/write, profiles, mapping, retarget, metrics, batches. Does NOT depend on Tauri
 crates/retarget-cli/  Runs the core from the terminal, for tests and debugging
 profiles/             Skeleton profiles (JSON)
 test-data/            The user's FBX files, not committed to git

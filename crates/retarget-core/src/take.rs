@@ -58,6 +58,53 @@ pub fn choose_take(takes: &[TakeInfo], requested: Option<&str>) -> Result<TakeCh
         .ok_or(Error::NoTakes)
 }
 
+/// Blender cuts action names at 63 bytes.
+const MAX_NAME: usize = 60;
+
+/// Turns a file name into a take name that is safe in Unreal and Blender: ASCII letters,
+/// digits, `_` and `-`. Common accented letters keep their base letter.
+pub fn clean_take_name(name: &str) -> String {
+    let mut clean = String::new();
+    for c in name.chars() {
+        let c = match c {
+            'a'..='z' | 'A'..='Z' | '0'..='9' | '-' => c,
+            '\u{300}'..='\u{36f}' => continue, // accents stored on their own
+            _ => base_letter(c).unwrap_or('_'),
+        };
+        if c != '_' || !clean.ends_with('_') {
+            clean.push(c);
+        }
+    }
+    clean.truncate(MAX_NAME); // ASCII only, so any cut is a character boundary
+    match clean.trim_matches(['_', '-']) {
+        "" => "animation".into(),
+        clean => clean.into(),
+    }
+}
+
+fn base_letter(c: char) -> Option<char> {
+    const LETTERS: [(char, &str); 9] = [
+        ('a', "áàâäãå"),
+        ('c', "çćč"),
+        ('e', "éèêë"),
+        ('g', "ğ"),
+        ('i', "ıíìîï"),
+        ('n', "ñń"),
+        ('o', "öóòôõø"),
+        ('s', "şšś"),
+        ('u', "üúùû"),
+    ];
+    if c == 'İ' {
+        return Some('I');
+    }
+    let lower = c.to_lowercase().next()?;
+    let (base, _) = LETTERS.iter().find(|(_, all)| all.contains(lower))?;
+    Some(match c == lower {
+        true => *base,
+        false => base.to_ascii_uppercase(),
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -74,6 +121,23 @@ mod tests {
     fn pick(takes: &[TakeInfo], requested: Option<&str>) -> (usize, TakeReason) {
         let choice = choose_take(takes, requested).unwrap();
         (choice.index, choice.reason)
+    }
+
+    #[test]
+    fn take_names_are_safe() {
+        for (name, clean) in [
+            ("walk", "walk"),
+            ("Standing Jump (2)", "Standing_Jump_2"),
+            ("a.b|c:d/e'f\"g", "a_b_c_d_e_f_g"),
+            ("Yürüyüş_İLERİ ığ", "Yuruyus_ILERI_ig"),
+            ("u\u{308}st", "ust"),
+            ("run-fast", "run-fast"),
+            ("歩く", "animation"),
+            ("", "animation"),
+        ] {
+            assert_eq!(clean_take_name(name), clean, "{name}");
+        }
+        assert_eq!(clean_take_name(&"x".repeat(200)).len(), MAX_NAME);
     }
 
     #[test]

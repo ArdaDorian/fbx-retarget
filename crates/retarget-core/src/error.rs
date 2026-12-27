@@ -54,6 +54,14 @@ pub enum Error {
     UnsupportedAxes { up: Axis, front: Axis, right: Axis },
     #[error("cannot retarget: {0}")]
     Retarget(String),
+    #[error("the file already uses the {0} skeleton")]
+    AlreadyTarget(String),
+    #[error("{0} is not a target skeleton, choose the mannequin FBX exported from Unreal")]
+    NotATarget(String),
+    #[error("{0} holds files to convert, choose another output folder")]
+    OutputIsInputFolder(PathBuf),
+    #[error("the written file differs from the result")]
+    DamagedOutput,
     #[error("no known skeleton profile fits this file")]
     UnknownSkeleton,
     #[error("the closest skeleton profile is {profile}, but required bones are missing: {}", bones.join(", "))]
